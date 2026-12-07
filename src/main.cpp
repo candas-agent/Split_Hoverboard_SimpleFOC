@@ -159,6 +159,9 @@ void setup()
     driver.enable();
     #if defined(BLDC_BKIN_PIN) && defined(ARDUINO_ARCH_STM32)
     enableBreak();
+      #ifdef DEBUG_STLINK
+      command.add('b', doRearm, "rearm after a break");  // here: still available if the setup stops below
+      #endif
     #endif
   }
   else{
@@ -223,9 +226,6 @@ void setup()
   #ifdef DEBUG_STLINK
   // add target command T
   command.add('t', doTarget, "target voltage");
-  #if defined(BLDC_BKIN_PIN) && defined(ARDUINO_ARCH_STM32)
-  command.add('b', doRearm, "rearm after a break");
-  #endif
   #endif
 
   Blink(3,oLedGreen);
