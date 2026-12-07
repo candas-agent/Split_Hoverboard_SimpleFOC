@@ -75,6 +75,42 @@ void Blink(int iBlinks, CIO& oLed = oLedRed)
 
 float target = 0;
 
+#if defined(BLDC_BKIN_PIN) && defined(ARDUINO_ARCH_STM32)
+  // Hardware break (overcurrent protection): when BKIN goes low, the timer clears MOE and the outputs go to their
+  // idle state (all switches off) within a few clock cycles, without any software. They stay off until rearmed.
+  #include "drivers/hardware_specific/stm32/stm32_mcu.h"
+  TIM_TypeDef* breakTimer = NULL;
+
+  // true if a break happened since the last rearm
+  bool isBroken() { return breakTimer && (breakTimer->SR & TIM_SR_BIF); }
+
+  // turn the outputs on again; false if the break input is still low (outputs stay off)
+  bool rearmBreak() {
+    breakTimer->SR = ~TIM_SR_BIF;     // clear the break flag (write 0 clears)
+    breakTimer->BDTR |= TIM_BDTR_MOE;  // refused by the timer while the break input is active
+    delayMicroseconds(1);              // MOE read back too early still reads 0 (measured)
+    return breakTimer->BDTR & TIM_BDTR_MOE;
+  }
+
+  // call after driver.init(): F1 reads BKIN from the GPIO input, no alternate function needed
+  void enableBreak() {
+    breakTimer = ((STM32DriverParams*)driver.params)->timers_handle[0]->Instance;
+    pinMode(BLDC_BKIN_PIN, INPUT_PULLUP);
+    // break enabled, active low (BKP=0), no automatic re-enable (AOE=0)
+    breakTimer->BDTR = (breakTimer->BDTR | TIM_BDTR_BKE) & ~(TIM_BDTR_BKP | TIM_BDTR_AOE);
+    delayMicroseconds(1);              // BKE / BKP take 1 APB clock cycle to become effective (RM0008)
+    rearmBreak();                      // the input may have looked active before the pin was configured
+  }
+
+  #ifdef DEBUG_STLINK
+  // command b: rearm after a break, then enable the motor again
+  void doRearm(char* cmd) {
+    if (rearmBreak()) { motor.enable(); SERIALDEBUG.println("break rearmed"); }
+    else SERIALDEBUG.println("break input still active");
+  }
+  #endif
+#endif
+
 #ifdef DEBUG_STLINK
 void doTarget(char* cmd) { command.scalar(&target, cmd); }
 #endif
@@ -121,6 +157,9 @@ void setup()
 
   if (driver.init()){
     driver.enable();
+    #if defined(BLDC_BKIN_PIN) && defined(ARDUINO_ARCH_STM32)
+    enableBreak();
+    #endif
   }
   else{
     return; // cancel simpleFOC setup
@@ -184,6 +223,9 @@ void setup()
   #ifdef DEBUG_STLINK
   // add target command T
   command.add('t', doTarget, "target voltage");
+  #if defined(BLDC_BKIN_PIN) && defined(ARDUINO_ARCH_STM32)
+  command.add('b', doRearm, "rearm after a break");
+  #endif
   #endif
 
   Blink(3,oLedGreen);
@@ -206,6 +248,15 @@ void loop()
     // For openloop angle and velocity modes, use very small limit
     motor.voltage_limit = driver.voltage_power_supply * 0.07f;
   } 
+
+  #if defined(BLDC_BKIN_PIN) && defined(ARDUINO_ARCH_STM32)
+  if (motor.enabled && isBroken()) {
+    // the outputs are already off (hardware): stop the control loop until rearmed
+    motor.disable();
+    target = 0;
+    SIMPLEFOC_DEBUG("Hardware break (overcurrent): motor disabled");
+  }
+  #endif
 
   if (motor.enabled){  // set by successful motor.init() at the end of setup()
     //GPIO_BOP(GPIOA) = (uint32_t)GPIO_PIN_3; // For GD32

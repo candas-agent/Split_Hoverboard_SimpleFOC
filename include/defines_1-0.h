@@ -28,6 +28,10 @@
 #define BLDC_YH_PIN PA8	// right motor w
 #define BLDC_YL_PIN PB13
 
+// Hardware break input of the timer driving these pins (TIM1_BKIN, STM32F103 only): pulled low by the
+// overcurrent transistor of the right DC shunt. Low = the timer turns all the switches off by itself.
+#define BLDC_BKIN_PIN PB12
+
 // BLDC low-side current sense pins (R_ds)
 #define BLDC_CUR_Rds 0.008	// R_ds of the low side n-Chnannel mosfets
 #define BLDC_CUR_Gain -2.5	// gain of the op-amp to amplify voltage_drain-source
